@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TreeTodo</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <button id="btn-add-root" title="Add a new item at the end of the root level">+ Root</button>
+      <button id="btn-add" title="Add an item after the selected one (Ctrl-+ or Enter)">+ Item</button>
+      <button id="btn-add-child" title="Add a child to the selected item (+ or Shift+Enter)">+ Child</button>
+      <button id="btn-delete" title="Delete the selected item and its children (Delete)">Delete</button>
+    </header>
+
+    <main>
+      <section id="tree" tabindex="0" role="tree" aria-label="Todo items"></section>
+
+      <aside id="panel" hidden>
+        <button id="panel-toggle" title="Collapse or expand details"></button>
+        <div id="panel-body">
+          <label for="f-title">Title</label>
+          <input id="f-title" type="text" placeholder="Untitled" autocomplete="off" />
+
+          <label>Status</label>
+          <div id="f-state" class="segmented">
+            <button data-state="unchecked">Unchecked</button>
+            <button data-state="in_progress">In progress</button>
+            <button data-state="done">Done</button>
+          </div>
+
+          <label>Color</label>
+          <div id="f-color" class="swatches"></div>
+
+          <label for="f-desc">Description</label>
+          <textarea id="f-desc" placeholder="Add a description…"></textarea>
+
+          <dl id="f-times">
+            <dt>Created</dt>
+            <dd id="t-created"></dd>
+            <dt>Modified</dt>
+            <dd id="t-modified"></dd>
+            <dt>Accessed</dt>
+            <dd id="t-accessed"></dd>
+          </dl>
+        </div>
+      </aside>
+    </main>
+
+    <footer id="status"></footer>
+
+    <dialog id="confirm">
+      <p id="confirm-text"></p>
+      <div class="dialog-buttons">
+        <button id="confirm-cancel">Cancel</button>
+        <button id="confirm-ok" class="danger">Delete</button>
+      </div>
+    </dialog>
+
+    <div id="toast" hidden></div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,6 @@
+/target
+/gen/schemas
+# co-located data file when run from the repo
+/treetodo.db*
+# nix build output
+/result
