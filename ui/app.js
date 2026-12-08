@@ -235,21 +235,28 @@ function titleEditor(node) {
   input.value = node.title;
   input.placeholder = "Untitled";
 
-  const finish = async (save) => {
+  /** Stop editing, saving if `save`; then edit `nextId` instead, if given. */
+  const finish = async (save, nextId = null) => {
     if (editingId !== node.id) return; // already finished (Enter then blur)
     editingId = null;
     tree.focus();
-    if (save && input.value !== node.title) {
-      await mutate("update_node", { id: node.id, patch: { title: input.value } });
-    } else {
-      render();
-    }
+    const saving = save && input.value !== node.title;
+    if (saving) await mutate("update_node", { id: node.id, patch: { title: input.value } });
+    if (nextId !== null && nodes.has(nextId)) startEdit(nextId);
+    else if (!saving) render();
   };
   input.addEventListener("keydown", (e) => {
     e.stopPropagation(); // keep tree shortcuts out of the text field
     if (e.key === "Enter") finish(true);
     else if (e.key === "Escape") finish(false);
-    else if (
+    else if (e.key === "Tab") {
+      // Save, and carry on renaming the next (or previous) visible item.
+      e.preventDefault();
+      const rows = visibleRows();
+      const at = rows.findIndex((r) => r.node.id === node.id);
+      const next = rows[at + (e.shiftKey ? -1 : 1)];
+      if (next) finish(true, next.node.id);
+    } else if (
       (e.key === "Delete" || e.key === "Backspace") &&
       !e.repeat && // holding Backspace to clear the text must not delete the item
       input.value === "" &&
@@ -471,17 +478,21 @@ tree.addEventListener("keydown", (e) => {
   const rows = visibleRows().map((r) => r.node);
   const at = rows.indexOf(sel);
   const mod = e.ctrlKey || e.metaKey;
+  /** Select the visible row `delta` away, stopping at either end. */
+  const step = (delta) =>
+    select((rows[at + delta] ?? (delta < 0 ? rows[0] : rows[rows.length - 1]))?.id ?? null);
 
   const actions = {
-    ArrowUp: () => (e.altKey ? moveSelectedBy(-1) : select((rows[at - 1] ?? rows[0])?.id ?? null)),
-    ArrowDown: () =>
-      e.altKey ? moveSelectedBy(1) : select((rows[at + 1] ?? rows[rows.length - 1])?.id ?? null),
+    ArrowUp: () => (e.altKey ? moveSelectedBy(-1) : step(-1)),
+    ArrowDown: () => (e.altKey ? moveSelectedBy(1) : step(1)),
     ArrowLeft: () => {
+      if (e.altKey) return outdentSelected();
       if (!sel) return;
       if (!sel.collapsed && childrenOf(sel.id).length) patchNode(sel.id, { collapsed: true });
       else if (sel.parentId !== null) select(sel.parentId);
     },
     ArrowRight: () => {
+      if (e.altKey) return indentSelected();
       if (!sel || !childrenOf(sel.id).length) return;
       if (sel.collapsed) patchNode(sel.id, { collapsed: false });
       else select(childrenOf(sel.id)[0].id);
@@ -490,7 +501,7 @@ tree.addEventListener("keydown", (e) => {
     "+": () => (mod ? addSibling() : addChild()),
     // Ctrl-+ without Shift arrives as "=" on layouts where + is Shift+=.
     "=": () => mod && addSibling(),
-    Tab: () => (e.shiftKey ? outdentSelected() : indentSelected()),
+    Tab: () => step(e.shiftKey ? -1 : 1),
     " ": () => sel && cycleState(sel),
     F2: () => sel && startEdit(sel.id),
     Delete: () => !e.repeat && removeSelected(),
