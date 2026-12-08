@@ -37,9 +37,10 @@ nix-build:
 nix-run *args:
     nix run . -- {{ args }}
 
-# Install the Nix package into your user profile (binary, desktop entry, icon)
+# Install the Nix package into your user profile (binary, desktop entry, icon),
+# or rebuild it from the current checkout if it is already installed
 install:
-    nix profile add .
+    if nix profile list --json | grep -q '"treetodo":'; then nix profile upgrade treetodo; else nix profile add .; fi
 
 # Remove it from your user profile again
 uninstall:
