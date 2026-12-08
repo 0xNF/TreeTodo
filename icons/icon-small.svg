@@ -1,0 +1,19 @@
+<!-- TreeTodo app icon, simplified for 32px and below (bolder strokes, no title bars).
+     Re-render: for s in 16 24 32; do inkscape icons/icon-small.svg -w $s -o icons/${s}x${s}.png; done -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5677ee"/>
+      <stop offset="1" stop-color="#3451c7"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="192" fill="url(#bg)"/>
+  <!-- tree connector -->
+  <path d="M352 560 V654 Q352 706 404 706 H476" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="56" stroke-linecap="round"/>
+  <!-- root: done -->
+  <rect x="192" y="192" width="320" height="320" rx="72" fill="#fff"/>
+  <path d="M264 358 L326 420 L436 294" fill="none" stroke="#3e63dd" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- child: in progress -->
+  <rect x="540" y="574" width="264" height="264" rx="60" fill="none" stroke="#fff" stroke-width="56"/>
+  <rect x="622" y="656" width="100" height="100" rx="16" fill="#ffc53d"/>
+</svg>

@@ -1,0 +1,24 @@
+<!-- TreeTodo app icon (48px and up). icon-small.svg is the simplified variant for 32px and below.
+     Re-render: inkscape icons/icon.svg -w 256 -o icons/icon.png -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5677ee"/>
+      <stop offset="1" stop-color="#3451c7"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <!-- tree connectors -->
+  <path d="M270 414 V654 Q270 704 320 704 H376 M270 512 H376" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="22" stroke-linecap="round"/>
+  <!-- root: done -->
+  <rect x="200" y="250" width="140" height="140" rx="32" fill="#fff"/>
+  <path d="M232 322 L262 352 L310 292" fill="none" stroke="#3e63dd" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="400" y="294" width="424" height="52" rx="26" fill="#fff" fill-opacity=".9"/>
+  <!-- child: in progress -->
+  <rect x="411" y="453" width="118" height="118" rx="24" fill="none" stroke="#fff" stroke-width="22"/>
+  <rect x="444" y="486" width="52" height="52" rx="8" fill="#ffc53d"/>
+  <rect x="600" y="486" width="224" height="52" rx="26" fill="#fff" fill-opacity=".6"/>
+  <!-- child: unchecked -->
+  <rect x="411" y="645" width="118" height="118" rx="24" fill="none" stroke="#fff" stroke-width="22"/>
+  <rect x="600" y="678" width="224" height="52" rx="26" fill="#fff" fill-opacity=".6"/>
+</svg>

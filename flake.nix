@@ -69,8 +69,14 @@
             buildInputs = tauriLibs pkgs;
 
             postInstall = ''
-              install -Dm644 icons/icon.png \
-                $out/share/icons/hicolor/128x128/apps/treetodo.png
+              # Full icon for large sizes; a simplified variant for 32px and below.
+              icons=$out/share/icons/hicolor
+              install -Dm644 icons/icon.svg $icons/scalable/apps/treetodo.svg
+              install -Dm644 icons/icon.png $icons/256x256/apps/treetodo.png
+              for size in 16 24 32; do
+                install -Dm644 icons/''${size}x''${size}.png \
+                  $icons/''${size}x''${size}/apps/treetodo.png
+              done
               install -Dm644 ${
                 pkgs.makeDesktopItem {
                   name = "treetodo";
