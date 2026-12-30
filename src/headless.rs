@@ -2,11 +2,12 @@
 //! acts on the database, prints the result and exits without opening a window.
 
 use std::fmt::Write as _;
+use std::io::{self, Write as _};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use crate::cli::{Command, Destination, Position};
+use crate::cli::{Destination, ItemCommand, Position};
 use crate::db::{self, Db, Node, NodePatch, State};
 
 /// An item with its descendants nested, as printed by every command.
@@ -110,9 +111,9 @@ impl Tree {
     }
 }
 
-pub fn run(db: &mut Db, command: Command, json: bool) -> Result<()> {
+pub fn run(db: &mut Db, command: ItemCommand, json: bool) -> Result<()> {
     match command {
-        Command::List { id } => {
+        ItemCommand::List { id } => {
             let tree = Tree::load(db)?;
             let items: Vec<Item> = match id {
                 Some(id) => vec![tree.item(tree.get(id)?)],
@@ -121,15 +122,13 @@ pub fn run(db: &mut Db, command: Command, json: bool) -> Result<()> {
             if json {
                 print_json(&items)
             } else if items.is_empty() {
-                println!("(no items)");
-                Ok(())
+                print("(no items)\n")
             } else {
-                print!("{}", outline(&items));
-                Ok(())
+                print(&outline(&items))
             }
         }
 
-        Command::Show { id } => {
+        ItemCommand::Show { id } => {
             Tree::load(db)?.get(id)?;
             db.touch_accessed(id)?;
             let tree = Tree::load(db)?;
@@ -137,12 +136,11 @@ pub fn run(db: &mut Db, command: Command, json: bool) -> Result<()> {
             if json {
                 print_json(&item)
             } else {
-                print!("{}", details(&item));
-                Ok(())
+                print(&details(&item))
             }
         }
 
-        Command::Add {
+        ItemCommand::Add {
             title,
             position,
             description,
@@ -171,7 +169,7 @@ pub fn run(db: &mut Db, command: Command, json: bool) -> Result<()> {
             report(db, id, json)
         }
 
-        Command::Edit {
+        ItemCommand::Edit {
             id,
             title,
             description,
@@ -192,7 +190,7 @@ pub fn run(db: &mut Db, command: Command, json: bool) -> Result<()> {
             report(db, id, json)
         }
 
-        Command::Move { id, destination } => {
+        ItemCommand::Move { id, destination } => {
             let Destination {
                 parent,
                 root: _,
@@ -206,13 +204,13 @@ pub fn run(db: &mut Db, command: Command, json: bool) -> Result<()> {
             report(db, id, json)
         }
 
-        Command::Swap { id } => {
+        ItemCommand::Swap { id } => {
             Tree::load(db)?.get(id)?;
             db.swap_with_parent(id)?;
             report(db, id, json)
         }
 
-        Command::Delete { id, recursive } => {
+        ItemCommand::Delete { id, recursive } => {
             let tree = Tree::load(db)?;
             let item = tree.item(tree.get(id)?);
             let descendants = item.descendants();
@@ -226,10 +224,9 @@ pub fn run(db: &mut Db, command: Command, json: bool) -> Result<()> {
                 print_json(&serde_json::json!({ "deleted": id, "descendantsDeleted": descendants }))
             } else {
                 match descendants {
-                    0 => println!("deleted {id}"),
-                    n => println!("deleted {id} and {n} descendant(s)"),
+                    0 => print(&format!("deleted {id}\n")),
+                    n => print(&format!("deleted {id} and {n} descendant(s)\n")),
                 }
-                Ok(())
             }
         }
     }
@@ -242,14 +239,17 @@ fn report(db: &Db, id: i64, json: bool) -> Result<()> {
     if json {
         print_json(&item)
     } else {
-        println!("{}", item.line());
-        Ok(())
+        print(&(item.line() + "\n"))
     }
 }
 
 fn print_json(value: &impl Serialize) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
+    print(&(serde_json::to_string_pretty(value)? + "\n"))
+}
+
+/// Not `print!`, which panics when the reader of a pipe goes away.
+fn print(text: &str) -> Result<()> {
+    Ok(io::stdout().lock().write_all(text.as_bytes())?)
 }
 
 fn outline(items: &[Item]) -> String {

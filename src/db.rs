@@ -1,14 +1,43 @@
 //! SQLite storage for the todo tree.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 const SCHEMA_VERSION: i32 = 2;
+
+#[derive(Debug, Error)]
+pub enum DbError {
+    #[error("cannot open database {}", path.display())]
+    Open {
+        path: PathBuf,
+        source: rusqlite::Error,
+    },
+    #[error("cannot use database {}", path.display())]
+    Unusable { path: PathBuf, source: Box<DbError> },
+    #[error("unsupported schema version {0} (this program knows up to {SCHEMA_VERSION})")]
+    SchemaTooNew(i32),
+    #[error("node {0} does not exist")]
+    NotFound(i64),
+    #[error("cannot create node (does the parent still exist?)")]
+    Create(#[source] rusqlite::Error),
+    #[error("cannot move node (does the new parent still exist?)")]
+    Move(#[source] rusqlite::Error),
+    #[error("cannot move a node into itself or one of its descendants")]
+    MoveIntoItself,
+    #[error("node {0} is at the root level and has no parent to switch with")]
+    NoParent(i64),
+    #[error("invalid color {0:?} (expected #rrggbb or empty)")]
+    InvalidColor(String),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+}
+
+pub type Result<T> = std::result::Result<T, DbError>;
 
 /// The current time as RFC 3339 UTC with milliseconds, as an SQL expression.
 /// All timestamps are stored in this form, so they also sort as text.
@@ -120,9 +149,14 @@ pub struct Db {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
-        let conn = Connection::open(path)
-            .with_context(|| format!("cannot open database {}", path.display()))?;
-        Self::init(conn).with_context(|| format!("cannot use database {}", path.display()))
+        let conn = Connection::open(path).map_err(|source| DbError::Open {
+            path: path.into(),
+            source,
+        })?;
+        Self::init(conn).map_err(|e| DbError::Unusable {
+            path: path.into(),
+            source: Box::new(e),
+        })
     }
 
     fn init(conn: Connection) -> Result<Self> {
@@ -131,9 +165,7 @@ impl Db {
         conn.busy_timeout(Duration::from_secs(5))?;
         let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > SCHEMA_VERSION {
-            bail!(
-                "unsupported schema version {version} (this program knows up to {SCHEMA_VERSION})"
-            );
+            return Err(DbError::SchemaTooNew(version));
         }
         if version < 1 {
             conn.execute_batch(SCHEMA_V1)?;
@@ -187,7 +219,7 @@ impl Db {
             ),
             params![parent, siblings.len() as i64, title],
         )
-        .context("cannot create node (does the parent still exist?)")?;
+        .map_err(DbError::Create)?;
         let id = tx.last_insert_rowid();
         insert_at(&mut siblings, index, id);
         set_children(&tx, parent, &siblings)?;
@@ -231,7 +263,7 @@ impl Db {
             ],
         )?;
         if changed == 0 {
-            bail!("node {id} does not exist");
+            return Err(DbError::NotFound(id));
         }
         if let Some(state) = patch.state {
             propagate(&tx, parent_of(&tx, id)?, state)?;
@@ -251,7 +283,7 @@ impl Db {
                 |r| r.get(0),
             )
             .optional()?
-            .with_context(|| format!("node {id} does not exist"))
+            .ok_or(DbError::NotFound(id))
     }
 
     /// Delete a node and its whole subtree.
@@ -292,7 +324,7 @@ impl Db {
                 |r| r.get(0),
             )?;
             if inside_subtree {
-                bail!("cannot move a node into itself or one of its descendants");
+                return Err(DbError::MoveIntoItself);
             }
         }
         let old_index = child_ids(&tx, old_parent)?
@@ -301,8 +333,7 @@ impl Db {
         let mut siblings = child_ids(&tx, new_parent)?;
         siblings.retain(|&sibling| sibling != id);
         insert_at(&mut siblings, index, id);
-        set_children(&tx, new_parent, &siblings)
-            .context("cannot move node (does the new parent still exist?)")?;
+        set_children(&tx, new_parent, &siblings).map_err(DbError::Move)?;
         let new_index = siblings.iter().position(|&sibling| sibling == id);
         if (old_parent, old_index) != (new_parent, new_index) {
             tx.execute(
@@ -323,7 +354,7 @@ impl Db {
     pub fn swap_with_parent(&mut self, id: i64) -> Result<()> {
         let tx = self.conn.transaction()?;
         let Some(parent) = parent_of(&tx, id)? else {
-            bail!("node {id} is at the root level and has no parent to switch with");
+            return Err(DbError::NoParent(id));
         };
         let grandparent = parent_of(&tx, parent)?;
         let parent_position: i64 =
@@ -373,7 +404,7 @@ fn parent_of(tx: &Transaction<'_>, id: i64) -> Result<Option<i64>> {
         r.get(0)
     })
     .optional()?
-    .with_context(|| format!("node {id} does not exist"))
+    .ok_or(DbError::NotFound(id))
 }
 
 /// Carry a child's state up the tree. `node` is the parent of a child that
@@ -442,7 +473,7 @@ pub fn validate_color(color: &str) -> Result<()> {
             .strip_prefix('#')
             .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
     if !valid {
-        bail!("invalid color {color:?} (expected #rrggbb or empty)");
+        return Err(DbError::InvalidColor(color.into()));
     }
     Ok(())
 }
@@ -461,7 +492,7 @@ fn child_ids(tx: &Transaction<'_>, parent: Option<i64>) -> Result<Vec<i64>> {
 }
 
 /// Make `ids`, in order, the children of `parent`.
-fn set_children(tx: &Transaction<'_>, parent: Option<i64>, ids: &[i64]) -> Result<()> {
+fn set_children(tx: &Transaction<'_>, parent: Option<i64>, ids: &[i64]) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare("UPDATE nodes SET parent_id = ?1, position = ?2 WHERE id = ?3")?;
     for (position, id) in ids.iter().enumerate() {
         stmt.execute(params![parent, position as i64, id])?;

@@ -4,3 +4,5 @@
 /treetodo.db*
 # nix build output
 /result
+# production builds, from `just release`
+/dist

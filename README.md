@@ -52,14 +52,13 @@ Items are referred to by the numeric id shown in the outline:
 `PLACE` is one of `--parent ID` (last child of `ID`), `--before ID` or `--after ID`
 (sibling just before or after `ID`). `STATE` is `unchecked`, `in-progress` or `done`.
 
-Global options, accepted before or after the command:
+Global options, accepted before or after the command, are the [settings](#settings) and:
 
-| Option | Meaning |
-| --- | --- |
-| `-d`, `--data FILE` | SQLite database file, created if missing (env `TREETODO_DATA`) |
-| `-c`, `--config FILE` | TOML config file (env `TREETODO_CONFIG`) |
-| `--json` | Print results as JSON instead of text |
-| `-h`, `--help` / `-V`, `--version` | Help / version |
+| Option | Variable | Meaning |
+| --- | --- | --- |
+| `-c`, `--config FILE` | `TREETODO_CONFIG` | TOML config file |
+| `--json` | `TREETODO_JSON` | Print results as JSON instead of text (not for `config`) |
+| `-h`, `--help` / `-V`, `--version` | | Help / version, with the git commit it was built from |
 
 State changes carry up the tree: a parent becomes done when all its children are,
 an unchecked or newly added child unchecks its done ancestors, and an in-progress
@@ -84,16 +83,31 @@ treetodo swap 2
 treetodo delete 1 --recursive
 ```
 
-## Files
+## Settings
 
-The database (`treetodo.db`) and config are found via `--data` / `--config`, then
-`TREETODO_DATA` / `TREETODO_CONFIG`, then `$XDG_DATA_HOME/treetodo/treetodo.db` /
-`$XDG_CONFIG_HOME/treetodo/config.toml` if they exist, else `./treetodo.db` / `./treetodo.toml`.
+| Setting | Option | Variable | In the config file | Default |
+| --- | --- | --- | --- | --- |
+| SQLite database file, created if missing | `-d`, `--data FILE` | `TREETODO_DATA` | `data` | see below |
+| Colors of the window: `system`, `light` or `dark` | `--theme THEME` | `TREETODO_THEME` | `theme` | `system` |
+| Log filter for stderr, such as `info` or `debug` | `--log FILTER` | `TREETODO_LOG` | `log` | `warn` |
 
-Config currently has one option:
+**The command line wins over the config file, the config file over the environment, and the environment
+over the defaults.** Most programs have the last two the other way around: here a variable does not change
+what the config file sets. An empty variable counts as unset.
 
-```toml
-theme = "system"  # or "light", "dark"
+The config file is the one named with `--config` or `TREETODO_CONFIG`, else
+`$XDG_CONFIG_HOME/treetodo/config.toml` (usually in `~/.config`) if it exists, else `./treetodo.toml`.
+In it, `~/` is your home directory, and a relative `data` starts at the folder of the config file.
+
+If no setting names the database, it is `$XDG_DATA_HOME/treetodo/treetodo.db` (usually in
+`~/.local/share`) if that exists, else `./treetodo.db`.
+
+```sh
+treetodo config show        # every setting, and where its value comes from
+treetodo config init        # create a commented config file
+treetodo config validate
+treetodo config path
+treetodo --log info         # say which database and config file are in use
 ```
 
 ## Building
@@ -101,7 +115,11 @@ theme = "system"  # or "light", "dark"
 ```sh
 just build      # cargo build
 just check      # fmt, clippy, tests
+just release    # production build and its SBOM, in dist/
+just reproduce  # build the last commit twice and compare
 just install    # install into your Nix profile
 ```
 
-Run `just` to list all recipes.
+Run `just` to list all recipes. The Rust version is pinned in `rust-toolchain.toml`. Outside
+`nix develop`, building needs the development files of GTK 3 and WebKitGTK 4.1, and `just setup`
+installs the tool that makes the SBOM. `nix build` puts the SBOM in `share/sbom/`.

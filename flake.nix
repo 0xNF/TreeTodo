@@ -2,15 +2,31 @@
   description = "TreeTodo - a tree-structured todo app (Tauri desktop UI + headless CLI)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # nixpkgs has one Rust version, often older than the pinned one. This has them all.
+  inputs.rust-overlay = {
+    url = "github:oxalica/rust-overlay";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+    }:
     let
       systems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
-      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      forAllSystems =
+        f:
+        nixpkgs.lib.genAttrs systems (
+          system: f (nixpkgs.legacyPackages.${system}.extend rust-overlay.overlays.default)
+        );
+
+      # The same compiler as outside Nix.
+      toolchain = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
       # Native libraries Tauri links against on Linux (GTK3 + WebKitGTK 4.1).
       tauriLibs =
@@ -32,11 +48,18 @@
         let
           inherit (pkgs) lib;
           cargoToml = lib.importTOML ./Cargo.toml;
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = toolchain pkgs;
+            rustc = toolchain pkgs;
+          };
+          # Without this feature Tauri compiles in dev mode; with it the
+          # frontend in ./ui is embedded and served via the custom protocol.
+          features = [ "tauri/custom-protocol" ];
         in
         {
           default = self.packages.${pkgs.stdenv.hostPlatform.system}.treetodo;
 
-          treetodo = pkgs.rustPlatform.buildRustPackage {
+          treetodo = rustPlatform.buildRustPackage {
             pname = cargoToml.package.name;
             inherit (cargoToml.package) version;
 
@@ -48,8 +71,10 @@
                 ./Cargo.toml
                 ./Cargo.lock
                 ./build.rs
+                ./config.example.toml
                 ./tauri.conf.json
                 ./src
+                ./tests
                 ./ui
                 ./icons
                 ./capabilities
@@ -58,11 +83,19 @@
 
             cargoLock.lockFile = ./Cargo.lock;
 
-            # Without this feature Tauri compiles in dev mode; with it the
-            # frontend in ./ui is embedded and served via the custom protocol.
-            buildFeatures = [ "tauri/custom-protocol" ];
+            buildFeatures = features;
+
+            # The build cannot see the repository.
+            env.GIT_COMMIT =
+              if self ? rev then
+                lib.substring 0 12 self.rev
+              else if self ? dirtyRev then
+                "${lib.substring 0 12 self.dirtyRev}-dirty"
+              else
+                "unknown";
 
             nativeBuildInputs = with pkgs; [
+              cargo-cyclonedx
               pkg-config
               wrapGAppsHook3
             ];
@@ -91,6 +124,13 @@
                 }
               }/share/applications/treetodo.desktop \
                 $out/share/applications/treetodo.desktop
+
+              # The SBOM, as `just release` makes it.
+              SOURCE_DATE_EPOCH=${toString (self.lastModified or 1)} cargo cyclonedx --format json \
+                --spec-version 1.5 --describe binaries --features ${lib.concatStringsSep "," features} \
+                --target ${pkgs.stdenv.hostPlatform.rust.rustcTarget}
+              mkdir -p $out/share/sbom
+              sed "s|file://$PWD|file://.|g" treetodo_bin.cdx.json > $out/share/sbom/treetodo.cdx.json
             '';
 
             meta = {
@@ -114,9 +154,8 @@
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.treetodo ];
           packages = with pkgs; [
             just
+            mise
             rust-analyzer
-            clippy
-            rustfmt
           ];
           # Lets a `cargo run` binary find GSettings schemas and TLS backends.
           shellHook = ''

@@ -1,0 +1,3 @@
+[tools]
+"cargo:cargo-cyclonedx" = "0.5.10"
+just = "1.58.0"

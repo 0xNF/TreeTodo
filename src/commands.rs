@@ -5,8 +5,8 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::State;
 
-use crate::cli::Theme;
-use crate::db::{Db, Node, NodePatch};
+use crate::config::Theme;
+use crate::db::{self, Db, Node, NodePatch};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,13 +26,14 @@ type CmdResult<T> = Result<T, String>;
 
 fn with_db<T>(
     state: &State<'_, AppState>,
-    f: impl FnOnce(&mut Db) -> anyhow::Result<T>,
+    f: impl FnOnce(&mut Db) -> db::Result<T>,
 ) -> CmdResult<T> {
     let mut db = state
         .db
         .lock()
         .map_err(|_| "database lock poisoned".to_string())?;
-    f(&mut db).map_err(|e| format!("{e:#}"))
+    // With `:#`, anyhow prints the causes too.
+    f(&mut db).map_err(|e| format!("{:#}", anyhow::Error::from(e)))
 }
 
 #[tauri::command]

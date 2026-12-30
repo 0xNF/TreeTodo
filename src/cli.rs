@@ -1,30 +1,15 @@
-//! Command line parsing and resolution of the data and config file locations.
-//!
-//! Both files are located with the same priority order:
-//!
-//! 1. command line argument (`--data`, `--config`)
-//! 2. environment variable (`TREETODO_DATA`, `TREETODO_CONFIG`)
-//! 3. XDG base directory (`$XDG_DATA_HOME/treetodo/treetodo.db`,
-//!    `$XDG_CONFIG_HOME/treetodo/config.toml`), if the file exists there
-//! 4. co-located: the current working directory (`./treetodo.db`,
-//!    `./treetodo.toml`)
+//! Command line definitions. The settings shared with the config file are in `config::Settings`.
 
-use std::env;
-use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
-use clap::parser::ValueSource;
-use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
-use serde::{Deserialize, Serialize};
+use clap::builder::FalseyValueParser;
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
+use crate::config::{self, Settings};
 use crate::db::State;
 
-const APP_DIR: &str = "treetodo";
-const DATA_FILE: &str = "treetodo.db";
-const XDG_CONFIG_FILE: &str = "config.toml";
-const LOCAL_CONFIG_FILE: &str = "treetodo.toml";
+/// The version and the commit it was built from, as `build.rs` found it.
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("GIT_COMMIT"), ")");
 
 const AFTER_HELP: &str = "\
 With no COMMAND the window opens. With a COMMAND the program acts on the same
@@ -58,13 +43,11 @@ Examples:
     treetodo delete 1 --recursive";
 
 /// A simple tree-view based todo list.
+// `config` and `json` use clap's `env`: the config file cannot set them, so there is no file layer
+// that the variable could wrongly override.
 #[derive(Parser, Debug)]
-#[command(version, about, after_help = AFTER_HELP)]
-struct Cli {
-    /// SQLite database file (created if missing)
-    #[arg(short, long, global = true, env = "TREETODO_DATA", value_name = "FILE")]
-    data: Option<PathBuf>,
-
+#[command(version = VERSION, about, after_help = AFTER_HELP)]
+pub struct Cli {
     /// TOML configuration file
     #[arg(
         short,
@@ -73,18 +56,49 @@ struct Cli {
         env = "TREETODO_CONFIG",
         value_name = "FILE"
     )]
-    config: Option<PathBuf>,
+    pub config: Option<PathBuf>,
 
     /// Print command results as JSON instead of text
-    #[arg(long, global = true)]
-    json: bool,
+    #[arg(long, global = true, env = "TREETODO_JSON", value_parser = FalseyValueParser::new())]
+    pub json: bool,
+
+    #[command(flatten)]
+    pub settings: Settings,
 
     #[command(subcommand)]
-    command: Option<Command>,
+    pub command: Option<Command>,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    #[command(flatten)]
+    Item(ItemCommand),
+    /// Inspect or create the configuration
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigAction {
+    /// Show every setting and where its value comes from
+    Show,
+    /// Check the configuration
+    Validate,
+    /// Print the path of the config file
+    Path,
+    /// Create a commented config file
+    Init {
+        /// Overwrite an existing file
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+/// The commands that act on the database.
+#[derive(Subcommand, Debug)]
+pub enum ItemCommand {
     /// Print the tree, or the subtree under one item, as an outline
     List {
         /// Only this item and its descendants
@@ -168,222 +182,45 @@ pub struct Destination {
     pub after: Option<i64>,
 }
 
-/// Which tier of the priority order a path came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    Cli,
-    Env,
-    Xdg,
-    Local,
-}
-
-impl Source {
-    fn is_explicit(self) -> bool {
-        matches!(self, Source::Cli | Source::Env)
+impl Cli {
+    /// Like `Cli::parse()`, with each setting's variable and default added to its help.
+    pub fn parse_with_env_help() -> Self {
+        let matches = Self::command_with_env_help().get_matches();
+        Self::from_arg_matches(&matches).unwrap_or_else(|e| e.exit())
     }
-}
 
-impl fmt::Display for Source {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Source::Cli => "command line",
-            Source::Env => "environment",
-            Source::Xdg => "XDG directory",
-            Source::Local => "working directory",
+    fn command_with_env_help() -> clap::Command {
+        Self::command().mut_args(|arg| match config::help_suffix(&arg) {
+            Some(suffix) => {
+                let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
+                let long = arg.get_long_help().map(|h| format!("{h}\n\n{suffix}"));
+                let arg = arg.help(format!("{help} {suffix}"));
+                match long {
+                    Some(long) => arg.long_help(long),
+                    None => arg,
+                }
+            }
+            None => arg,
         })
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Located {
-    pub path: PathBuf,
-    pub source: Source,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Theme {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
-#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Config {
-    pub theme: Theme,
-}
-
-pub struct Settings {
-    pub data: Located,
-    /// `None` when no config file was found and defaults are in use.
-    pub config_file: Option<Located>,
-    pub config: Config,
-    /// The subcommand to run instead of opening the window, if any.
-    pub command: Option<Command>,
-    pub json: bool,
-}
-
-impl Settings {
-    /// Parse the command line (exiting on `--help` or bad usage) and resolve
-    /// the data and config locations.
-    pub fn load() -> Result<Self> {
-        let matches = Cli::command().get_matches();
-        let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-        let cwd = env::current_dir().context("cannot determine the working directory")?;
-
-        let data = locate(
-            explicit(&matches, "data"),
-            xdg_home("XDG_DATA_HOME", ".local/share").map(|d| d.join(APP_DIR).join(DATA_FILE)),
-            cwd.join(DATA_FILE),
-        );
-        if let Some(dir) = data.path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            fs::create_dir_all(dir)
-                .with_context(|| format!("cannot create data directory {}", dir.display()))?;
-        }
-
-        let config_file = locate(
-            explicit(&matches, "config"),
-            xdg_home("XDG_CONFIG_HOME", ".config").map(|d| d.join(APP_DIR).join(XDG_CONFIG_FILE)),
-            cwd.join(LOCAL_CONFIG_FILE),
-        );
-        let (config, config_file) = match load_config(&config_file)? {
-            Some(config) => (config, Some(config_file)),
-            None => (Config::default(), None),
-        };
-
-        Ok(Settings {
-            data,
-            config_file,
-            config,
-            command: cli.command,
-            json: cli.json,
-        })
-    }
-}
-
-/// The value of a path argument given on the command line or via its
-/// environment variable, if any.
-fn explicit(matches: &ArgMatches, id: &str) -> Option<Located> {
-    let path = matches.get_one::<PathBuf>(id)?.clone();
-    let source = match matches.value_source(id)? {
-        ValueSource::EnvVariable => Source::Env,
-        _ => Source::Cli,
-    };
-    Some(Located { path, source })
-}
-
-/// An XDG base directory: `$var` if set to an absolute path (the spec says
-/// relative values must be ignored), otherwise `$HOME/default`.
-fn xdg_home(var: &str, default: &str) -> Option<PathBuf> {
-    env::var_os(var)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(default)))
-}
-
-/// Apply the priority order. The XDG candidate only wins if the file already
-/// exists, so a fresh setup falls through to the co-located file.
-fn locate(explicit: Option<Located>, xdg: Option<PathBuf>, local: PathBuf) -> Located {
-    if let Some(located) = explicit {
-        return located;
-    }
-    if let Some(path) = xdg.filter(|p| p.is_file()) {
-        return Located {
-            path,
-            source: Source::Xdg,
-        };
-    }
-    Located {
-        path: local,
-        source: Source::Local,
-    }
-}
-
-/// Read the config file. A missing file is only an error when the user named
-/// it explicitly; otherwise `None` means "use defaults".
-fn load_config(file: &Located) -> Result<Option<Config>> {
-    let path = &file.path;
-    if !path.is_file() {
-        if file.source.is_explicit() {
-            bail!("config file {} does not exist", path.display());
-        }
-        return Ok(None);
-    }
-    let text = fs::read_to_string(path)
-        .with_context(|| format!("cannot read config file {}", path.display()))?;
-    let config =
-        toml::from_str(&text).with_context(|| format!("invalid config file {}", path.display()))?;
-    Ok(Some(config))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn tmp(name: &str) -> PathBuf {
-        let dir = env::temp_dir().join(format!("treetodo-test-{}-{name}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    #[test]
+    fn definitions_are_consistent() {
+        Cli::command_with_env_help().debug_assert();
     }
 
     #[test]
-    fn explicit_beats_everything() {
-        let dir = tmp("explicit");
-        let xdg = dir.join("xdg.db");
-        fs::write(&xdg, "").unwrap();
-        let given = Located {
-            path: "given.db".into(),
-            source: Source::Env,
-        };
-        assert_eq!(
-            locate(Some(given.clone()), Some(xdg), dir.join("local.db")),
-            given
+    fn help_describes_the_program_and_its_variables() {
+        let help = Cli::command_with_env_help().render_long_help().to_string();
+        assert!(
+            help.starts_with("A simple tree-view based todo list"),
+            "{help}"
         );
-    }
-
-    #[test]
-    fn xdg_wins_only_when_file_exists() {
-        let dir = tmp("xdg");
-        let xdg = dir.join("xdg.db");
-        let local = dir.join("local.db");
-
-        let located = locate(None, Some(xdg.clone()), local.clone());
-        assert_eq!(
-            (located.path, located.source),
-            (local.clone(), Source::Local)
-        );
-
-        fs::write(&xdg, "").unwrap();
-        let located = locate(None, Some(xdg.clone()), local);
-        assert_eq!((located.path, located.source), (xdg, Source::Xdg));
-    }
-
-    #[test]
-    fn cli_and_env_sources_are_distinguished() {
-        let m = Cli::command().get_matches_from(["treetodo", "--data", "a.db"]);
-        assert_eq!(explicit(&m, "data").unwrap().source, Source::Cli);
-        assert!(explicit(&m, "config").is_none() || env::var_os("TREETODO_CONFIG").is_some());
-    }
-
-    #[test]
-    fn config_parsing() {
-        let dir = tmp("config");
-        let path = dir.join("c.toml");
-        let file = |source| Located {
-            path: path.clone(),
-            source,
-        };
-
-        assert!(load_config(&file(Source::Local)).unwrap().is_none());
-        assert!(load_config(&file(Source::Cli)).is_err());
-
-        fs::write(&path, "theme = \"dark\"\n").unwrap();
-        let config = load_config(&file(Source::Cli)).unwrap().unwrap();
-        assert_eq!(config.theme, Theme::Dark);
-
-        fs::write(&path, "bogus = 1\n").unwrap();
-        assert!(load_config(&file(Source::Local)).is_err());
+        assert!(help.contains("[env: TREETODO_THEME]"), "{help}");
     }
 }

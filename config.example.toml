@@ -1,0 +1,14 @@
+# Configuration for treetodo. Every setting is optional.
+# Precedence: command line > this file > TREETODO_* environment variables > defaults.
+
+# SQLite database file, created if missing. `~/` is your home directory, and a relative path starts
+# at the folder of this file. Without it: treetodo/treetodo.db in the data directory
+# (~/.local/share) if that exists, otherwise treetodo.db in the working directory.
+# data = "~/.local/share/treetodo/treetodo.db"
+
+# Colors of the window: system, light or dark.
+# theme = "system"
+
+# Log filter for stderr: off, error, warn, info, debug, trace, or a tracing filter expression.
+# `info` shows which database and config file are in use.
+# log = "warn"
